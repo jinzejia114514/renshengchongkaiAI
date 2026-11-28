@@ -1227,6 +1227,14 @@
             box-shadow: 0 -4px 24px rgba(0,0,0,0.18) !important;
             z-index: 80 !important;
         }
+        .workbench-main-col .choice-container.keyboard-open {
+            top: calc(58px + env(safe-area-inset-top, 0px)) !important;
+            bottom: auto !important;
+            left: 8px !important;
+            right: 8px !important;
+            border-radius: var(--radius-card) !important;
+            box-shadow: var(--shadow-elevated) !important;
+        }
         .workbench-main-col .choices-grid {
             max-height: 22vh !important;
             padding-right: 2px !important;
@@ -2485,41 +2493,22 @@ function renderJournal(journal) {
 document.addEventListener('DOMContentLoaded', function() {
     updateAllPanels();
 
-    // 移动端输入框防键盘遮挡：利用 visualViewport 实时抬高底部固定抽屉
-    function syncChoiceDrawerForKeyboard() {
-        const drawer = document.getElementById('choice-container');
-        if (!drawer) return;
-        if (window.innerWidth > 860 || !window.visualViewport) {
-            drawer.style.removeProperty('bottom');
-            return;
-        }
-        const vv = window.visualViewport;
-        const keyboardOffset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
-        if (keyboardOffset > 40) {
-            drawer.style.setProperty('bottom', keyboardOffset + 'px', 'important');
-        } else {
-            drawer.style.removeProperty('bottom');
-        }
-    }
-
-    if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', syncChoiceDrawerForKeyboard);
-        window.visualViewport.addEventListener('scroll', syncChoiceDrawerForKeyboard);
-    }
-
+    // 移动端输入框聚焦兜底上移：不依赖 visualViewport，兼容所有手机浏览器与 WebView
     document.addEventListener('focusin', function(e) {
         if (e.target && e.target.id === 'custom-input') {
-            setTimeout(function() {
-                syncChoiceDrawerForKeyboard();
-                e.target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            }, 120);
-            setTimeout(syncChoiceDrawerForKeyboard, 350);
+            const drawer = document.getElementById('choice-container');
+            if (drawer) drawer.classList.add('keyboard-open');
         }
     });
 
     document.addEventListener('focusout', function(e) {
         if (e.target && e.target.id === 'custom-input') {
-            setTimeout(syncChoiceDrawerForKeyboard, 120);
+            setTimeout(function() {
+                const drawer = document.getElementById('choice-container');
+                if (drawer && document.activeElement !== e.target) {
+                    drawer.classList.remove('keyboard-open');
+                }
+            }, 150);
         }
     });
 });
