@@ -56,6 +56,9 @@
     .more-item:hover {
         background: var(--bg-card-hover);
     }
+    .mobile-only-item {
+        display: none;
+    }
 
     .header-world {
         display: flex;
@@ -1187,6 +1190,7 @@
         .game-page-wrapper {
             height: auto !important;
             overflow: visible !important;
+            padding-top: calc(54px + env(safe-area-inset-top, 0px)) !important;
         }
         .game-workbench-layout {
             display: block !important;
@@ -1227,66 +1231,80 @@
             max-height: 22vh !important;
             padding-right: 2px !important;
         }
-        /* 手机端顶部栏：吸顶悬停 + 两行自适应不溢出 */
+        /* 手机端顶部栏：fixed 绝对吸顶 + 单行紧凑布局 + 按钮收纳进三点菜单 */
         .header-bar {
-            position: sticky;
-            top: calc(4px + env(safe-area-inset-top, 0px));
-            z-index: 75;
-            flex-wrap: wrap;
-            width: 100%;
-            max-width: 100%;
-            padding: 8px 10px;
-            gap: 6px 8px;
+            position: fixed !important;
+            top: calc(6px + env(safe-area-inset-top, 0px)) !important;
+            left: 8px !important;
+            right: 8px !important;
+            width: auto !important;
+            max-width: none !important;
+            z-index: 85 !important;
+            flex-wrap: nowrap !important;
+            padding: 6px 10px !important;
+            gap: 6px !important;
+            margin: 0 !important;
+        }
+        .header-back-btn,
+        .header-save-btn,
+        .header-race-badge {
+            display: none !important;
+        }
+        .mobile-only-item {
+            display: flex !important;
         }
         .header-left-zone {
-            flex: 1 1 auto;
+            flex: 0 1 auto;
             min-width: 0;
-            gap: 6px;
+            gap: 5px;
         }
         .header-identity-pill {
             min-width: 0;
             max-width: 100%;
             overflow: hidden;
             white-space: nowrap;
-            text-overflow: ellipsis;
             padding: 3px 8px;
             font-size: 12px;
             gap: 4px;
         }
-        .header-identity-pill > span:first-child,
-        .header-identity-pill > span:nth-child(3) {
+        .header-world-name,
+        .header-player-name {
+            display: inline-block;
+            max-width: 6em;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-        }
-        .header-race-badge {
-            flex-shrink: 0;
-            font-size: 11px;
-            padding: 1px 6px;
+            vertical-align: bottom;
         }
         .header-age-pill {
             flex-shrink: 0;
-            font-size: 13px;
-            padding: 3px 7px;
+            font-size: 12px;
+            padding: 3px 6px;
         }
         .header-right-zone {
             flex-shrink: 0;
-            gap: 6px;
+            gap: 4px;
         }
         .header-traits-center {
-            order: 3;
-            flex: 1 1 100%;
-            width: 100%;
-            max-width: 100% !important;
-            justify-content: space-between;
-            gap: 6px;
-            padding: 2px 0 0;
+            flex: 1 1 auto;
+            min-width: 0;
+            max-width: none !important;
+            justify-content: flex-start;
+            gap: 4px;
+            padding: 0;
+            overflow-x: auto;
         }
         .header-trait-chip {
-            flex: 1 1 0;
-            min-width: 0;
-            justify-content: center;
-            padding: 4px 6px;
+            flex: 0 0 auto;
+            padding: 2px 5px;
+            font-size: 11px;
+            gap: 3px;
+        }
+        .header-trait-chip .trait-name {
+            font-size: 10px;
+        }
+        .header-trait-chip .trait-val {
+            font-size: 11px;
         }
         /* 上移暗色模式与音乐按钮，避免遮挡底部固定选项抽屉与自定义输入框 */
         .dark-btn {
@@ -1309,11 +1327,11 @@
     <header class="header-bar">
         <!-- 左区：退出 + 世界徽章 + 角色身份与种族 + 年龄 -->
         <div class="header-left-zone">
-            <button class="action-btn" onclick="location.href='/'" title="返回首页"><i class="ri-close-line"></i></button>
+            <button class="action-btn header-back-btn" onclick="location.href='/'" title="返回首页"><i class="ri-close-line"></i></button>
             <div class="header-identity-pill" title="角色：{{ player_name }} ({{ race_name }})">
-                <span>{{ world.name }}</span>
+                <span class="header-world-name">{{ world.name }}</span>
                 <span style="opacity: 0.4;">|</span>
-                <span style="font-weight: 700;">{{ player_name }}</span>
+                <span class="header-player-name" style="font-weight: 700;">{{ player_name }}</span>
                 <span class="header-race-badge">
                     <span>{{ render_icon(race_icon) }}</span>
                     <span>{{ race_name }}</span>
@@ -1341,15 +1359,17 @@
 
         <!-- 右区：存档与更多操作 -->
         <div class="header-right-zone">
-            <button class="action-btn has-text" onclick="openSaveManager()" title="存档"><i class="ri-save-3-line"></i> <span class="btn-text">存档</span></button>
+            <button class="action-btn has-text header-save-btn" onclick="openSaveManager()" title="存档"><i class="ri-save-3-line"></i> <span class="btn-text">存档</span></button>
             <div class="header-more-wrap">
                 <button class="action-btn" onclick="toggleMoreMenu()" title="更多"><i class="ri-more-2-fill"></i></button>
                 <div id="more-menu" class="more-menu">
+                    <button class="more-item mobile-only-item" onclick="closeMoreMenu();openSaveManager()"><i class="ri-save-3-line"></i> <span>存档管理</span></button>
                     <button class="more-item" onclick="toggleWorldBook()"><i class="ri-book-mark-line"></i> <span>世界书</span></button>
                     <button class="more-item" onclick="togglePanel('relationships')"><i class="ri-team-line"></i> <span>认识的人</span></button>
                     <button class="more-item" onclick="togglePanel('inventory')"><i class="ri-briefcase-4-line"></i> <span>物品背包</span></button>
                     <button class="more-item" onclick="togglePanel('conditions')"><i class="ri-sparkling-2-line"></i> <span>状态效果</span></button>
                     <button class="more-item" onclick="togglePanel('journal')"><i class="ri-book-read-line"></i> <span>人生日志</span></button>
+                    <button class="more-item mobile-only-item" onclick="location.href='/'"><i class="ri-home-4-line"></i> <span>返回首页</span></button>
                 </div>
             </div>
         </div>
