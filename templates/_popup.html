@@ -89,9 +89,6 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-        var btn = document.getElementById('popup-btn');
-        if (btn) btn.addEventListener('click', openPagePopup);
-
         // 检查今日是否已关闭过公告，未关闭则自动弹出
         var todayStr = new Date().toISOString().slice(0, 10);
         if (localStorage.getItem('announcement_closed_date') !== todayStr) {

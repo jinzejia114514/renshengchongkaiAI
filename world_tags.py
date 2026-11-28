@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-世界书标签系统 — 默认值、合并变化、清理、格式化显示
+世界书标签系统 — 默认值、清理、截断、格式化显示
 """
 
 import json
@@ -20,82 +20,6 @@ def get_world_tags(world):
     return {}
 
 
-def _merge_world_tag_changes(game_tags, changes):
-    """将 LLM 返回的世界书变化量（加减值）累加到 game_tags。
-    支持三种格式：
-      1. 点号扁平格式: {'社会结构.社会阶层': 2}
-      2. 嵌套格式:     {'社会结构': {'社会阶层': 2}}
-      3. 简单标量格式: {'新分类名': 5}
-    删除语义：值为 null → 删除标签/分类。
-    """
-    for key, val in changes.items():
-        # 删除语义：点号格式中值为 null → 删除该标签
-        if '.' in key and val is None:
-            cat, tag = key.split('.', 1)
-            if cat in game_tags and isinstance(game_tags[cat], dict):
-                game_tags[cat].pop(tag, None)
-                if not game_tags[cat]:
-                    game_tags.pop(cat, None)
-            continue
-        # 删除语义：整个分类设为 null → 直接移除分类
-        if val is None:
-            game_tags.pop(key, None)
-            continue
-        if isinstance(val, dict):
-            cat = key
-            if cat not in game_tags:
-                game_tags[cat] = {}
-            if not isinstance(game_tags[cat], dict):
-                continue
-            for tag, v in val.items():
-                if v is None:
-                    game_tags[cat].pop(tag, None)
-                    continue
-                try:
-                    delta = int(v)
-                    old = game_tags[cat].get(tag, 0)
-                    if isinstance(old, (int, float)):
-                        game_tags[cat][tag] = old + delta
-                    else:
-                        game_tags[cat][tag] = delta
-                except (ValueError, TypeError):
-                    pass
-            if not game_tags[cat]:
-                game_tags.pop(cat, None)
-        elif '.' in key and isinstance(val, (int, float, str)):
-            cat, tag = key.split('.', 1)
-            if cat not in game_tags:
-                game_tags[cat] = {}
-            if not isinstance(game_tags[cat], dict):
-                continue
-            try:
-                delta = int(val)
-                old = game_tags[cat].get(tag, 0)
-                if isinstance(old, (int, float)):
-                    game_tags[cat][tag] = old + delta
-                else:
-                    game_tags[cat][tag] = delta
-            except (ValueError, TypeError):
-                pass
-            if not game_tags.get(cat):
-                game_tags.pop(cat, None)
-        elif isinstance(val, (int, float)):
-            cat = key
-            if cat not in game_tags:
-                game_tags[cat] = {}
-            if not isinstance(game_tags[cat], dict):
-                continue
-            try:
-                delta = int(val)
-                old = game_tags[cat].get('总值', 0)
-                if isinstance(old, (int, float)):
-                    game_tags[cat]['总值'] = old + delta
-                else:
-                    game_tags[cat]['总值'] = delta
-            except (ValueError, TypeError):
-                pass
-
-
 def _clean_world_tags(tags):
     """递归清理世界书标签：移除值为 None 的标签和空的分类。"""
     if not isinstance(tags, dict):
@@ -109,6 +33,31 @@ def _clean_world_tags(tags):
         elif v is not None:
             cleaned[k] = v
     return cleaned
+
+
+def limit_world_tags(tags, max_tags=7):
+    """限制世界书总标签数不超过 max_tags（默认 7 项）"""
+    cleaned = _clean_world_tags(tags)
+    if not isinstance(cleaned, dict):
+        return cleaned
+    limited = {}
+    count = 0
+    for cat, val in cleaned.items():
+        if count >= max_tags:
+            break
+        if isinstance(val, dict):
+            inner = {}
+            for tag, score in val.items():
+                if count >= max_tags:
+                    break
+                inner[tag] = score
+                count += 1
+            if inner:
+                limited[cat] = inner
+        else:
+            limited[cat] = val
+            count += 1
+    return limited
 
 
 def format_world_tags(tags):

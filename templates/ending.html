@@ -600,11 +600,12 @@ const TRAIT_ICONS = {
         return;
     }
 
-    // 按年分组
+    // 按年分组（同一年内未做选择时折叠，做过选择后不折叠）
     const groups = [];
     for (const h of history) {
         const last = groups[groups.length - 1];
-        if (last && last.year === h.year) {
+        const prevEvt = last && last.events[last.events.length - 1];
+        if (last && last.year === h.year && !(prevEvt && prevEvt.choice)) {
             last.events.push(h);
         } else {
             groups.push({ year: h.year, events: [h] });
@@ -712,7 +713,8 @@ function buildExportHTML() {
     const groups = [];
     for (const h of history) {
         const last = groups[groups.length - 1];
-        if (last && last.year === h.year) {
+        const prevEvt = last && last.events[last.events.length - 1];
+        if (last && last.year === h.year && !(prevEvt && prevEvt.choice)) {
             last.events.push(h);
         } else {
             groups.push({ year: h.year, events: [h] });

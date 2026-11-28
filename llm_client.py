@@ -6,6 +6,7 @@ LLM 客户端 — 配置加载、合并、OpenAI 格式 API 调用
 import json
 import os
 import random
+import re
 import secrets
 from pathlib import Path
 
@@ -15,7 +16,7 @@ try:
 except ImportError:
     HAS_REQUESTS = False
 
-from world_tags import get_world_tags, format_world_tags
+from world_tags import get_world_tags, format_world_tags, limit_world_tags
 
 
 # 历史版本写入过的硬编码密钥。一旦在配置中检出，自动轮换为随机值，
@@ -208,20 +209,45 @@ class LLMClient:
         )
 
     def _parse_json_response(self, content):
-        """从 LLM 响应中提取 JSON"""
-        if '```' in content:
-            content = content.replace('```json', '').replace('```', '').strip()
-        try:
-            return json.loads(content)
-        except:
-            pass
-        json_start = content.find('{')
-        json_end = content.rfind('}') + 1
-        if json_start >= 0 and json_end > json_start:
+        """从 LLM 响应中提取 JSON（兼容 ```json / json:## 等 Markdown 包裹与前后杂文）"""
+        if not content or not isinstance(content, str):
+            return None
+        text = content.strip()
+
+        # 1. 优先提取 ```...``` 代码块内容
+        for block in re.findall(r'```(?:[^\n`]*)\n?(.*?)```', text, flags=re.DOTALL):
+            cleaned = re.sub(r'^\s*json\s*[:#]*\s*', '', block.strip(), flags=re.IGNORECASE)
             try:
-                return json.loads(content[json_start:json_end])
-            except:
+                parsed = json.loads(cleaned)
+                if isinstance(parsed, dict):
+                    return parsed
+            except Exception:
                 pass
+
+        # 2. 去掉常见前缀/围栏后直接解析
+        stripped = re.sub(r'```(?:json[^\n]*)?', '', text, flags=re.IGNORECASE).replace('```', '').strip()
+        stripped = re.sub(r'^\s*json\s*[:#]+\s*', '', stripped, flags=re.IGNORECASE)
+        try:
+            parsed = json.loads(stripped)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+
+        # 3. 用 raw_decode 从每个 '{' 尝试精确截取首个合法 JSON 对象（忽略尾部杂文或多余 '}'）
+        decoder = json.JSONDecoder()
+        pos = 0
+        while True:
+            idx = stripped.find('{', pos)
+            if idx < 0:
+                break
+            try:
+                obj, _ = decoder.raw_decode(stripped, idx)
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
+            pos = idx + 1
         return None
 
     def generate_events_batch(self, world, game_state, override=None):
@@ -302,20 +328,14 @@ class LLMClient:
                         for idx, record in enumerate(recent, 1):
                             y_val = record.get('level') or record.get('year', idx)
                             unit_str = '' if is_level_mode else world.get('time_unit', '岁')
-                            recent_detail_text += f"{y_val}{unit_str}：{record.get('event', '')}\n"
-                            if record.get('choice'):
-                                recent_detail_text += f"  选择：{record.get('choice')}\n"
-                            recent_detail_text += '\n'
+                            recent_detail_text += f"{y_val}{unit_str}：{record.get('event', '')}\n\n"
             else:
                 if history:
                     history_text += '历程记录：\n' if is_level_mode else '人生历程：\n'
                     for idx, record in enumerate(history, 1):
                         y_val = record.get('level') or record.get('year', idx)
                         unit_str = '' if is_level_mode else world.get('time_unit', '岁')
-                        history_text += f"{y_val}{unit_str}：{record.get('event', '')}\n"
-                        if record.get('choice'):
-                            history_text += f"  选择：{record.get('choice')}\n"
-                        history_text += '\n'
+                        history_text += f"{y_val}{unit_str}：{record.get('event', '')}\n\n"
 
             world_tags = game_state.get('world_tags') or get_world_tags(world)
             tags_text = format_world_tags(world_tags)
@@ -335,11 +355,11 @@ class LLMClient:
   核心叙事规则
 ═══════════════════════════════════════
 
-【最高优先级】玩家选择的后果必须严格执行：
-- 自定义输入 > 一切规则。玩家写了什么就发生什么，不得弱化、美化或忽略。
-- 自杀/赴死/毁灭等极端选项 → 本批第一个事件就是死亡，finished="true"
-- 高风险选项 → 必须承担对应后果（受伤、入狱、死亡等）
-- 正面选项 → 剧情向玩家期望方向发展
+【最高优先级】玩家指令与选择必须严格执行：
+- 玩家自定义输入 > 命运底色 > 一切世界观保护规则与默认递增规则。玩家写了什么就发生什么，不得弱化、美化或忽略。
+- 世界设定中的「不会英年早逝 / 不会无故死亡 / 缓一缓」等保护仅适用于随机剧情；一旦玩家主动选择或自定义输入包含自杀、赴死、毁灭、放弃生命等意图，必须无视一切保护规则，本批第一个事件直接判定死亡并设 finished="true"（或 "fail"）。
+- 若玩家在命运底色或本回合选择中指定了特定年龄、跳岁或时间回溯，必须按玩家指定的年龄推进，不得强行按当前年龄+1。
+- 高风险选项 → 承担对应后果（受伤、入狱、死亡等）；正面选项 → 向玩家期望方向发展。
 
 【叙事质量】
 1. 每次生成的年数由本回合指令给出，year 可重复（同年多事件会被合并显示）
@@ -367,26 +387,10 @@ class LLMClient:
 - 高运势 → 好事多；低运势 → 厄运多
 
 ═══════════════════════════════════════
-  世界书标签变化（必须执行）
+  人物关系系统（按需记录）
 ═══════════════════════════════════════
 
-根据本批事件的影响，更新世界书标签。
-- 只返回有实际变化的标签（值为0=无变化，不要包含！）
-- 值=变化量（正=改善，负=恶化），会累加到现有值
-- null=删除该标签或分类
-- 可以创建新分类/新标签来反映剧情新发展
-
-示例：
-  修改：{{"经济体系": {{"科技水平": 1, "资源分配": -2}}}}
-  新建：{{"宗教体系": {{"教皇权威": 6, "异端审判": 4}}}}
-  删除：{{"超自然": {{"废弃体系": null}}}}
-  无变化：{{}}
-
-═══════════════════════════════════════
-  人物关系系统（必须执行！）
-═══════════════════════════════════════
-
-重要：每批事件必须涉及至少一个 NPC！事件中出现的人物必须记录到 relationship_changes 中。
+仅当本批事件中自然出现新角色或已有角色关系发生变化时记录到 relationship_changes；无变化则返回空数组 []，切勿为了凑数强行编造无关 NPC。
 
 每个 NPC 有：
 - name: NPC 名字（事件中出现的人物）
@@ -429,10 +433,10 @@ class LLMClient:
 示例：战斗受伤 → 获得"负伤"状态；喝了药水 → 获得"恢复"状态
 
 ═══════════════════════════════════════
-  事件日志系统（每批至少记录1条）
+  事件日志系统（按需记录）
 ═══════════════════════════════════════
 
-重要：每批事件必须至少产生1条日志条目！记录本批最重要的事件。
+仅当本批事件出现重要转折或关键里程碑时记录到 journal_entries；平淡过渡回合可返回空数组 []。
 
 - title: 事件标题（10字内）
 - importance: 重要性（low/normal/high/critical）
@@ -454,7 +458,6 @@ class LLMClient:
     {{"text": "选择B", "mood": "positive/negative/neutral", "consequence": "可能后果"}},
     {{"text": "选择C", "mood": "positive/negative/neutral", "consequence": "可能后果"}}
   ],
-  "world_tag_changes": {{"分类名": {{"标签名": 变化量}}}},
   "relationship_changes": [{{"name": "NPC名", "relation": "关系", "affinity": 60, "status": "状态", "desc": "描述"}}],
   "inventory_changes": [{{"name": "物品名", "type": "类型", "desc": "描述"}}],
   "condition_changes": [{{"name": "状态名", "type": "buff/debuff", "duration": 3, "desc": "描述"}}],
@@ -462,11 +465,10 @@ class LLMClient:
   "finished": "false",
   "fortune": 50,
   "epitaph": "若finished不为false则写墓志铭/结局总结（20字内）"
-}}
-
-注意：relationship_changes 和 journal_entries 不要返回空数组，至少要有内容！"""
+}}"""
 
             custom_destiny = game_state.get('custom_destiny', '')
+            start_age = game_state.get('start_age', 0)
 
             # ── 第 1 段：整局不变（角色卡）。放最前面，保证前缀稳定 ──
             user_prompt = f"""世界设定：{world['name']}
@@ -476,8 +478,12 @@ class LLMClient:
 
 玩家天赋（含属性加成）：{talent_text}
 """
+            if not is_level_mode and not history:
+                user_prompt += f'\n开局年龄：{start_age} {world.get("time_unit", "岁")}（请直接从该年龄段切入叙事，忽略世界设定中关于“从出生/童年/0岁开始”的默认年龄阶段）\n'
             if custom_destiny:
                 user_prompt += f'\n玩家期望的命运底色：{custom_destiny}\n'
+            if tags_text:
+                user_prompt += f'{tags_text}\n'
 
             # ── 第 2 段：只增不改（历史）。每回合在尾部追加，前面部分仍可命中缓存 ──
             user_prompt += f"""
@@ -488,8 +494,6 @@ class LLMClient:
 
             # ── 第 3 段：每回合都变（当前状态）。必须放最后，否则会把上面全部挤出缓存 ──
             user_prompt += '\n=== 当前状态（仅本回合有效） ===\n'
-            if tags_text:
-                user_prompt += f'{tags_text}\n'
             user_prompt += f'\n玩家当前属性：{trait_text}\n'
             if is_level_mode:
                 user_prompt += f'当前进度：处于 {current_level}\n'
@@ -502,21 +506,30 @@ class LLMClient:
                 rel_text = '、'.join([f'{r["name"]}({r.get("relation","?")}·亲密度{r.get("affinity",50)}·{r.get("status","中立")})' for r in relationships])
                 user_prompt += f'\n当前人物关系：{rel_text}\n'
 
-            # 物品栏
-            inventory = game_state.get('inventory', [])
-            if inventory:
-                inv_text = '、'.join([f'{i["name"]}({i.get("type","misc")})' for i in inventory])
-                user_prompt += f'\n当前物品栏：{inv_text}\n'
-
             # 状态效果
             conditions = game_state.get('conditions', [])
             if conditions:
                 cond_text = '、'.join([f'{c["name"]}({c.get("type","neutral")}·剩余{c.get("duration","?")}回合)' for c in conditions])
                 user_prompt += f'\n当前状态：{cond_text}\n'
 
+            # 物品栏
+            inventory = game_state.get('inventory', [])
+            if inventory:
+                inv_text = '、'.join([f'{i["name"]}({i.get("type","misc")})' for i in inventory])
+                user_prompt += f'\n当前物品栏：{inv_text}\n'
+
             # journal 模式下的滑动窗口（每回合都变）
             if recent_detail_text:
                 user_prompt += f'\n{recent_detail_text}'
+
+            last_choice = game_state.get('last_choice', '')
+            is_custom_choice = game_state.get('is_custom_choice', False)
+            if last_choice:
+                clean_choice = str(last_choice).replace('**', '').strip()
+                if is_custom_choice:
+                    user_prompt += f'\n【本回合玩家自定义绝对指令（最高优先级，必须不折不扣执行）】\n{clean_choice}\n'
+                else:
+                    user_prompt += f'\n【本回合玩家选择（必须严格承接）】\n{clean_choice}\n'
 
             if is_level_mode:
                 user_prompt += f"""
@@ -525,14 +538,14 @@ class LLMClient:
 请基于以上探索历程，生成接下来 {batch_size} 个后室探索事件和最终的选择。
 当前玩家位于：{current_level}。
 events 里的每个事件必须提供 "level" 字段标注所在层级（玩家可留在 {current_level}，也可以因为探索抉择或切入穿越到其他层级）。
-特别注意：用户的自定义输入必须不折不扣执行；生动渲染后室阈限空间与未知的恐惧氛围；注意理智变化。"""
+特别注意：玩家指令优先于一切预设规则；生动渲染后室阈限空间与未知的恐惧氛围；注意理智变化。"""
             else:
                 user_prompt += f"""
 ==========
 
 请基于以上所有历史，生成接下来 {batch_size} 年的人生事件和最终的选择。
-events 里的 year 从 {current_year + 1} 开始递增（同年多事件可重复 year）。
-特别注意：用户的自定义输入必须不折不扣执行；如果用户选了自杀/赴死等自我毁灭选项，本批必须让角色死亡。"""
+events 里的 year 默认从 {current_year + 1} 开始递增（同年多事件可重复 year）；但若玩家在命运底色或本回合选择中明确指定了年龄、跳岁或时间回溯，必须优先以玩家指定的年龄为准。
+特别注意：玩家自定义指令必须不折不扣执行；若玩家意图为自杀/赴死/死亡，必须无视一切世界观保护规则，本批直接死亡并结束。"""
 
             messages = [
                 {'role': 'system', 'content': system_prompt},
@@ -608,7 +621,7 @@ events 里的 year 从 {current_year + 1} 开始递增（同年多事件可重�
 - 标签自由分类，不必拘泥于固定维度，根据世界特色自行创建
 - 每个分类下若干标签，标签取值范围 -10（极度负面）到 +10（极度正面），0 为中性
 - 标签应反映世界核心特征
-- 分类和标签数量不限，但总标签数建议在 8-15 个
+- 自由分类，但所有分类下的具体数值标签合计严格不超过 7 个（指具体数值项总数 ≤ 7，而非 7 个大分类）
 要求：
 - 身世要具有叙事感，像小说开头，结合天赋、属性和玩家期望的命运底色
 - 始终用第二人称「你」称呼主角，不要用主角名替代「你」
@@ -616,14 +629,17 @@ events 里的 year 从 {current_year + 1} 开始递增（同年多事件可重�
 - 以JSON格式返回：{"background": "身世介绍", "world_tags": {"分类名": {"标签名": 数值}}}"""
 
             custom_destiny = game_state.get('custom_destiny', '')
+            start_age = game_state.get('start_age', 0)
+            time_unit = world.get('time_unit', '岁')
             user_prompt = f"""世界设定：{world['name']} — {world.get('description', '')}
 性别：{gender}
 种族：{race}
+开局年龄：{start_age} {time_unit}
 天赋：{talent_text}
 属性：{trait_text}
 {f'期望的命运底色：{custom_destiny}' if custom_destiny else ''}
 {f'主角名：{player_name}' if player_name else ''}
-请生成身世介绍和世界书标签："""
+请结合以上设定（特别是直接从开局年龄 {start_age} {time_unit}的视角切入，忽略世界设定中与该年龄冲突的出生/童年阶段描述）生成身世介绍和世界书标签："""
 
             messages = [
                 {'role': 'system', 'content': system_prompt},
@@ -638,6 +654,8 @@ events 里的 year 从 {current_year + 1} 开始递增（同年多事件可重�
                     # 验证必要字段
                     if 'background' not in parsed:
                         return {'_error': 'LLM 返回的 JSON 缺少 background 字段', '_raw': content[:500]}
+                    if isinstance(parsed.get('world_tags'), dict):
+                        parsed['world_tags'] = limit_world_tags(parsed['world_tags'], max_tags=7)
                     return parsed
                 return {'_error': 'LLM 返回内容不是有效的 JSON', '_raw': content[:500]}
             return {'_error': f'API 错误: {response.status_code}', '_status': response.status_code}

@@ -17,30 +17,11 @@ from game_utils import (
     check_entry, get_world, get_age_icon, get_records_list, save_game_record,
     update_record_image
 )
-from world_tags import _merge_world_tag_changes, _clean_world_tags
 
 # 图片生成异步任务管理
 _image_executor = ThreadPoolExecutor(max_workers=2)
 _image_tasks = {}
 _image_tasks_lock = threading.Lock()
-
-
-def _filter_zero_changes(changes):
-    """过滤掉值为0的标签变化（LLM可能错误返回无变化的标签）"""
-    if not changes or not isinstance(changes, dict):
-        return changes
-    filtered = {}
-    for key, val in changes.items():
-        if isinstance(val, dict):
-            inner = {}
-            for k, v in val.items():
-                if v is None or (isinstance(v, (int, float)) and v != 0):
-                    inner[k] = v
-            if inner:
-                filtered[key] = inner
-        elif val is None or (isinstance(val, (int, float)) and val != 0):
-            filtered[key] = val
-    return filtered
 
 api_bp = Blueprint('api', __name__)
 
@@ -48,11 +29,6 @@ api_bp = Blueprint('api', __name__)
 def _get_llm_client():
     """获取 llm_client 实例（从 app 上下文）"""
     return current_app.llm_client
-
-
-def _get_llm_config():
-    """获取 LLM_CONFIG"""
-    return current_app.LLM_CONFIG
 
 
 @api_bp.route('/api/random-world', methods=['POST'])
@@ -95,15 +71,9 @@ def api_random_world():
         if response.status_code == 200:
             result = response.json()
             content = result['choices'][0]['message']['content'].strip()
-            try:
-                data = json.loads(content)
-            except:
-                json_start = content.find('{')
-                json_end = content.rfind('}') + 1
-                if json_start >= 0 and json_end > json_start:
-                    data = json.loads(content[json_start:json_end])
-                else:
-                    return jsonify({'error': '生成失败，无法解析'}), 500
+            data = llm_client._parse_json_response(content)
+            if not isinstance(data, dict):
+                return jsonify({'error': '生成失败，无法解析'}), 500
 
             world_name = str(data.get('name', '随机世界')).strip() or '随机世界'
             raw_icon = str(data.get('icon', '')).strip()
@@ -163,11 +133,7 @@ def game_next(world_id):
     ending = None
     fortune = 50
 
-    if llm_result and isinstance(llm_result, dict) and '_error' in llm_result:
-        llm_error = llm_result['_error']
-        if llm_result.get('_raw'):
-            llm_error += f"\n原始返回: {llm_result['_raw'][:200]}"
-    elif llm_result and 'events' in llm_result and 'choices' in llm_result:
+    if llm_result and 'events' in llm_result and 'choices' in llm_result:
         events = llm_result['events']
         choices = llm_result['choices']
 
@@ -208,8 +174,12 @@ def game_next(world_id):
                 year = current_level
                 age_icon = 'ri-door-open-line'
             else:
-                year = evt.get('year') if isinstance(evt, dict) else None
-                if not year or not isinstance(year, int) or year <= current_year:
+                raw_year = evt.get('year') if isinstance(evt, dict) else None
+                try:
+                    year = int(raw_year) if raw_year is not None and not isinstance(raw_year, bool) else None
+                except (ValueError, TypeError):
+                    year = None
+                if year is None or year < 0:
                     year = current_year + 1 + i
                 age_icon = get_age_icon(year)
 
@@ -239,34 +209,6 @@ def game_next(world_id):
                 'age_icon': 'ri-door-open-line' if is_level_mode else get_age_icon(current_year + 1),
                 'trait_changes': {}
             })
-
-        # 兜底：若触发终局但未输出事件文本，生成一条总结事件，确保终局卡片正常呈现
-        if not events_data and is_ended:
-            last_c = game.get('last_choice', '')
-            if last_c:
-                fb_text = f"在做出决断「{last_c.replace('**', '')}」之后，你的故事迎来了最终的结局。"
-            else:
-                fb_text = "经历漫长波折之后，你的故事终于落下了帷幕。"
-            events_data.append({
-                'year': current_level if is_level_mode else current_year + 1,
-                'level': current_level if is_level_mode else None,
-                'event': fb_text,
-                'age_icon': 'ri-door-open-line' if is_level_mode else get_age_icon(current_year + 1),
-                'trait_changes': {}
-            })
-
-        wtc = _filter_zero_changes(llm_result.get('world_tag_changes', {}) or {})
-        if wtc and events_data:
-            events_data[-1]['world_tag_changes'] = wtc
-        game_tags = game.get('world_tags', {})
-        if not isinstance(game_tags, dict):
-            game_tags = {}
-        if wtc:
-            print(f'[LLM] world_tag_changes raw: {json.dumps(wtc, ensure_ascii=False)}')
-            _merge_world_tag_changes(game_tags, wtc)
-            game_tags = _clean_world_tags(game_tags)
-            session['game']['world_tags'] = game_tags
-            print(f'[LLM] world_tags merged: {json.dumps(game_tags, ensure_ascii=False, indent=2)}')
 
         # 人物关系变化
         rel_changes = llm_result.get('relationship_changes', []) or []
@@ -350,13 +292,28 @@ def game_next(world_id):
             session['game']['journal'] = journal
             print(f'[LLM] journal updated: {len(journal)} entries')
 
-        if finished and finished != "false":
+        finished_str = str(finished).strip().lower() if finished is not None else 'false'
+        if finished_str not in ('', 'false', 'none', '0', 'no'):
             is_ended = True
+            if not events_data:
+                last_c = game.get('last_choice', '')
+                if last_c:
+                    fb_text = f"在做出决断「{last_c.replace('**', '')}」之后，你的故事迎来了最终的结局。"
+                else:
+                    fb_text = "经历漫长波折之后，你的故事终于落下了帷幕。"
+                events_data.append({
+                    'year': current_level if is_level_mode else current_year + 1,
+                    'level': current_level if is_level_mode else None,
+                    'event': fb_text,
+                    'age_icon': 'ri-door-open-line' if is_level_mode else get_age_icon(current_year + 1),
+                    'trait_changes': {}
+                })
+            ending_type = 'fail' if finished_str == 'fail' else ('success' if finished_str == 'success' else 'true')
             ending = {
-                'type': finished, 'title': '一生结束',
+                'type': ending_type, 'title': '一生结束',
                 'text': epitaph or '你走完了这一生。'
             }
-            print(f'[DEBUG] ending 初始化: type={finished}, text={ending["text"][:50]}...')
+            print(f'[DEBUG] ending 初始化: type={ending_type}, text={ending["text"][:50]}...')
     else:
         llm_error = "LLM 生成失败，请稍后重试"
 
@@ -445,13 +402,16 @@ def game_choose(world_id):
     choices = game.get('pending_choices', [])
 
     final_choice = ''
+    is_custom_choice = False
     if choice_idx == 3 and choice_text:
-        final_choice = choice_text
+        final_choice = choice_text.strip()
+        is_custom_choice = True
     elif 0 <= choice_idx < len(choices):
         final_choice = choices[choice_idx]['text']
 
     if final_choice:
         game['last_choice'] = final_choice
+        game['is_custom_choice'] = is_custom_choice
         history = game.get('history', [])
         if history:
             history[-1]['choice'] = final_choice
@@ -499,6 +459,32 @@ def save_game():
     return jsonify(save_data)
 
 
+def _restore_game_session(data):
+    """从存档字典恢复 session['game'] 状态"""
+    session['game'] = {
+        'world_id': data.get('world_id', ''),
+        'player_name': data.get('player_name', ''),
+        'gender': data.get('gender', {}), 'race': data.get('race', {}),
+        'custom_race': data.get('custom_race', ''),
+        'custom_race_desc': data.get('custom_race_desc', ''),
+        'custom_destiny': data.get('custom_destiny', ''),
+        'talents': data.get('talents', []), 'traits': data.get('traits', {}),
+        'background': data.get('background', ''),
+        'current_year': data.get('current_year', 0),
+        'current_level': data.get('current_level'),
+        'history': data.get('history', []),
+        'world_tags': data.get('world_tags', {}),
+        'relationships': data.get('relationships', []),
+        'inventory': data.get('inventory', []),
+        'conditions': data.get('conditions', []),
+        'journal': data.get('journal', []),
+        'step': 'playing', 'show_record': True,
+        'pending_choices': data.get('pending_choices', []),
+        'generated_image': data.get('generated_image', ''),
+    }
+    session['entry_origin'] = 'home'
+
+
 @api_bp.route('/game/load', methods=['POST'])
 def load_game():
     """从JSON文件导入游戏存档"""
@@ -508,28 +494,7 @@ def load_game():
         data = json.loads(request.files['file'].read().decode('utf-8'))
         if data.get('version') != 1:
             return jsonify({'error': '存档版本不兼容'}), 400
-        session['game'] = {
-            'world_id': data.get('world_id', ''),
-            'player_name': data.get('player_name', ''),
-            'gender': data.get('gender', {}), 'race': data.get('race', {}),
-            'custom_race': data.get('custom_race', ''),
-            'custom_race_desc': data.get('custom_race_desc', ''),
-            'custom_destiny': data.get('custom_destiny', ''),
-            'talents': data.get('talents', []), 'traits': data.get('traits', {}),
-            'background': data.get('background', ''),
-            'current_year': data.get('current_year', 0),
-            'current_level': data.get('current_level'),
-            'history': data.get('history', []),
-            'world_tags': data.get('world_tags', {}),
-            'relationships': data.get('relationships', []),
-            'inventory': data.get('inventory', []),
-            'conditions': data.get('conditions', []),
-            'journal': data.get('journal', []),
-            'step': 'playing', 'show_record': True,
-            'pending_choices': data.get('pending_choices', []),
-            'generated_image': data.get('generated_image', ''),
-        }
-        session['entry_origin'] = 'home'
+        _restore_game_session(data)
         return jsonify({'status': 'ok', 'next_step': '/game/' + data.get('world_id', '') + '/play'})
     except Exception as e:
         return jsonify({'error': f'存档读取失败: {e}'}), 400
@@ -542,28 +507,7 @@ def load_game_json():
     if data.get('version') != 1:
         return jsonify({'error': '存档版本不兼容'}), 400
     try:
-        session['game'] = {
-            'world_id': data.get('world_id', ''),
-            'player_name': data.get('player_name', ''),
-            'gender': data.get('gender', {}), 'race': data.get('race', {}),
-            'custom_race': data.get('custom_race', ''),
-            'custom_race_desc': data.get('custom_race_desc', ''),
-            'custom_destiny': data.get('custom_destiny', ''),
-            'talents': data.get('talents', []), 'traits': data.get('traits', {}),
-            'background': data.get('background', ''),
-            'current_year': data.get('current_year', 0),
-            'current_level': data.get('current_level'),
-            'history': data.get('history', []),
-            'world_tags': data.get('world_tags', {}),
-            'relationships': data.get('relationships', []),
-            'inventory': data.get('inventory', []),
-            'conditions': data.get('conditions', []),
-            'journal': data.get('journal', []),
-            'step': 'playing', 'show_record': True,
-            'pending_choices': data.get('pending_choices', []),
-            'generated_image': data.get('generated_image', ''),
-        }
-        session['entry_origin'] = 'home'
+        _restore_game_session(data)
         return jsonify({'status': 'ok', 'next_step': '/game/' + data.get('world_id', '') + '/play'})
     except Exception as e:
         return jsonify({'error': f'存档读取失败: {e}'}), 400

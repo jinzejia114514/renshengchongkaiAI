@@ -269,6 +269,17 @@
         </div>
     </div>
 
+    {% if not (world.level_mode or world.parent == 'backrooms') %}
+    <div>
+        <h2 class="section-title">开局年龄<span class="optional-tag">(可选)</span></h2>
+        <div style="margin-top: 12px;">
+            <input type="number" id="start-age-input" min="0" max="999" step="1"
+                   placeholder="默认从 {{ world.default_start_age if world.default_start_age is defined else 0 }} {{ world.time_unit if world.time_unit else '岁' }}开始（留空即使用默认值）"
+                   style="width: 100%; padding: 14px 16px; border: 2px dashed var(--border); border-radius: 12px; font-size: 15px; font-family: inherit; background: transparent; color: var(--text-body); box-sizing: border-box;">
+        </div>
+    </div>
+    {% endif %}
+
     <div>
         <h2 class="section-title">命运底色<span class="optional-tag">(可选)</span></h2>
         <div style="margin-top: 12px;">
@@ -345,6 +356,13 @@ async function confirmIdentity() {
         if (customRaceDesc) body.custom_race_desc = customRaceDesc;
     }
     if (customDestiny) body.custom_destiny = customDestiny;
+    const startAgeInput = document.getElementById('start-age-input');
+    if (startAgeInput && startAgeInput.value.trim() !== '') {
+        const parsedAge = parseInt(startAgeInput.value.trim(), 10);
+        if (!Number.isNaN(parsedAge) && parsedAge >= 0) {
+            body.start_age = parsedAge;
+        }
+    }
 
     try {
         const response = await fetch(location.href, {

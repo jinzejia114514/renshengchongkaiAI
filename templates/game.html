@@ -778,79 +778,6 @@
         }
     }
 
-    /* ===== 自动推进控制器 ===== */
-    .autoplay-strip {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        margin-top: 10px;
-        width: 100%;
-        max-width: 420px;
-        animation: fadeIn 0.3s ease-out;
-    }
-    .autoplay-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 8px 16px;
-        border-radius: 20px;
-        border: 1px solid var(--border);
-        background: var(--bg-card);
-        color: var(--text-body);
-        font-size: 13px;
-        font-weight: 600;
-        cursor: pointer;
-        font-family: inherit;
-        transition: all 0.25s ease;
-        box-shadow: var(--shadow-soft);
-        user-select: none;
-    }
-    .autoplay-btn:hover {
-        border-color: var(--accent);
-        color: var(--accent);
-        background: var(--bg-card-hover);
-        transform: translateY(-1px);
-    }
-    .autoplay-btn.playing {
-        background: var(--accent);
-        color: var(--accent-text);
-        border-color: var(--accent);
-        box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent);
-        animation: autoPlayPulse 2s infinite ease-in-out;
-    }
-    @keyframes autoPlayPulse {
-        0%, 100% { filter: brightness(1); }
-        50% { filter: brightness(1.12); }
-    }
-    .speed-toggle-group {
-        display: inline-flex;
-        background: var(--bg-card);
-        border: 1px solid var(--border);
-        border-radius: 20px;
-        padding: 3px;
-        gap: 2px;
-        box-shadow: var(--shadow-soft);
-    }
-    .speed-pill {
-        padding: 4px 10px;
-        border-radius: 14px;
-        border: none;
-        background: transparent;
-        font-size: 12px;
-        font-weight: 600;
-        color: var(--text-muted);
-        cursor: pointer;
-        font-family: inherit;
-        transition: all 0.2s;
-    }
-    .speed-pill:hover {
-        color: var(--text-body);
-    }
-    .speed-pill.active {
-        background: var(--accent-light);
-        color: var(--accent);
-    }
     /* ============================================================
        游戏页专用视口锁屏与工作台体系
        - 桌面端视口强锁定 (100vh)，彻底消除外层滚动条
@@ -1300,8 +1227,73 @@
             max-height: 22vh !important;
             padding-right: 2px !important;
         }
+        /* 手机端顶部栏：吸顶悬停 + 两行自适应不溢出 */
+        .header-bar {
+            position: sticky;
+            top: calc(4px + env(safe-area-inset-top, 0px));
+            z-index: 75;
+            flex-wrap: wrap;
+            width: 100%;
+            max-width: 100%;
+            padding: 8px 10px;
+            gap: 6px 8px;
+        }
+        .header-left-zone {
+            flex: 1 1 auto;
+            min-width: 0;
+            gap: 6px;
+        }
+        .header-identity-pill {
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+            padding: 3px 8px;
+            font-size: 12px;
+            gap: 4px;
+        }
+        .header-identity-pill > span:first-child,
+        .header-identity-pill > span:nth-child(3) {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .header-race-badge {
+            flex-shrink: 0;
+            font-size: 11px;
+            padding: 1px 6px;
+        }
+        .header-age-pill {
+            flex-shrink: 0;
+            font-size: 13px;
+            padding: 3px 7px;
+        }
+        .header-right-zone {
+            flex-shrink: 0;
+            gap: 6px;
+        }
         .header-traits-center {
-            max-width: 48vw;
+            order: 3;
+            flex: 1 1 100%;
+            width: 100%;
+            max-width: 100% !important;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 2px 0 0;
+        }
+        .header-trait-chip {
+            flex: 1 1 0;
+            min-width: 0;
+            justify-content: center;
+            padding: 4px 6px;
+        }
+        /* 上移暗色模式与音乐按钮，避免遮挡底部固定选项抽屉与自定义输入框 */
+        .dark-btn {
+            bottom: calc(46vh + env(safe-area-inset-bottom, 0px)) !important;
+        }
+        .music-btn {
+            bottom: calc(46vh + 52px + env(safe-area-inset-bottom, 0px)) !important;
         }
     }
 </style>
@@ -1331,7 +1323,7 @@
                 {% if world.level_mode or world.parent == 'backrooms' %}
                 <span id="current-age" style="font-size: 13.5px; font-weight: 700;">{{ game.current_level if game.current_level else (world.initial_level if world.initial_level else "Level 0") }}</span><span id="age-unit"></span>
                 {% else %}
-                <span id="current-age">0</span><span id="age-unit">{{ world.time_unit if world.time_unit else "岁" }}</span>
+                <span id="current-age">{{ game.current_year if game.current_year is not none else 0 }}</span><span id="age-unit">{{ world.time_unit if world.time_unit else "岁" }}</span>
                 {% endif %}
             </div>
         </div>
@@ -1414,17 +1406,6 @@
                     {% endfor %}
                 </div>
                 {% endif %}
-                {% if h.world_tag_changes %}
-                <div class="event-wtc"><i class="ri-book-mark-line"></i>
-                    {% for k, v in h.world_tag_changes.items() %}
-                    {% if v is mapping %}{% for sk, sv in v.items() %}
-                    {% if sv != 0 and sv is not none %}<span style="color:{% if sv > 0 %}#10b981{% else %}#ef4444{% endif %};">{{ k }}.{{ sk }}: {% if sv > 0 %}+{% endif %}{{ sv }}</span>{% endif %}
-                    {% endfor %}{% elif v != 0 and v is not none %}
-                    <span style="font-style:italic;">{{ k }}: {{ v }}</span>
-                    {% endif %}
-                    {% endfor %}
-                </div>
-                {% endif %}
                 {% if h.choice %}
                 <div class="choice-record">你的选择: <strong>{{ h.choice }}</strong></div>
                 {% endif %}
@@ -1486,17 +1467,6 @@
                     {% if game.history %}继续人生{% else %}开始新的一生{% endif %}
                 </button>
                 <div class="continue-hint">轻点，让岁月流转</div>
-            </div>
-            <!-- 自动推进控制器 -->
-            <div class="autoplay-strip" id="autoplay-strip">
-                <button type="button" class="autoplay-btn" id="autoplay-btn" onclick="toggleAutoPlay()" title="按空格键也可切换自动推进">
-                    <span id="autoplay-icon"><i class="ri-play-fill"></i></span> <span id="autoplay-text">自动推进</span>
-                </button>
-                <div class="speed-toggle-group">
-                    <button type="button" class="speed-pill active" id="speed-pill-1" onclick="setPlaySpeed(1)">1x</button>
-                    <button type="button" class="speed-pill" id="speed-pill-2" onclick="setPlaySpeed(2)">2x</button>
-                    <button type="button" class="speed-pill" id="speed-pill-3" onclick="setPlaySpeed(3)">3x</button>
-                </div>
             </div>
         </div>
     </main>
@@ -1731,7 +1701,7 @@ document.querySelectorAll('.trait-val').forEach(el => {
     updateTraitColor(el, parseInt(el.textContent));
 });
 
-function addEvent(year, eventText, icon, choiceMade = null, traitChanges = null, worldTagChanges = null) {
+function addEvent(year, eventText, icon, choiceMade = null, traitChanges = null) {
     const container = document.getElementById('events-container');
     const lastCard = container.querySelector('.event-item.current');
 
@@ -1747,7 +1717,6 @@ function addEvent(year, eventText, icon, choiceMade = null, traitChanges = null,
         const textDiv = lastCard.querySelector('.event-text');
         textDiv.innerHTML += `<br><span style="opacity:0.7;">→ ${eventText}</span>`;
         if (traitChanges) updateHeaderTraits(traitChanges);
-        if (worldTagChanges) applyWorldTagChanges(worldTagChanges);
         updateAgeDisplay(year, icon);
         container.scrollTop = container.scrollHeight;
         return;
@@ -1770,29 +1739,6 @@ function addEvent(year, eventText, icon, choiceMade = null, traitChanges = null,
     }
 
     if (traitChanges) updateHeaderTraits(traitChanges);
-
-    let wtHtml = '';
-    if (worldTagChanges) {
-        applyWorldTagChanges(worldTagChanges);
-        const parts = [];
-        for (const [key, val] of Object.entries(worldTagChanges)) {
-            if (typeof val === 'object' && val !== null) {
-                // 嵌套格式: {"超自然": {"普及程度": 5}}
-                for (const [subKey, subVal] of Object.entries(val)) {
-                    if (subVal === 0 || subVal === null) continue; // 跳过无变化
-                    const c = subVal > 0 ? '#10b981' : '#ef4444';
-                    const sign = subVal > 0 ? '+' : '';
-                    parts.push('<span style="color:' + c + ';">' + key + '.' + subKey + ': ' + sign + subVal + '</span>');
-                }
-            } else if (val !== 0 && val !== null) {
-                // 点号格式或标量值
-                parts.push('<span style="font-style:italic;">' + key + ': ' + val + '</span>');
-            }
-        }
-        if (parts.length > 0) {
-            wtHtml = '<div style="margin-top:4px;font-size:12px;color:var(--text-aux);opacity:0.8;"><i class="ri-book-read-line"></i> ' + parts.join(' · ') + '</div>';
-        }
-    }
 
     let traitHtml = '';
     if (traitChanges) {
@@ -1817,7 +1763,6 @@ function addEvent(year, eventText, icon, choiceMade = null, traitChanges = null,
         </div>
         <div class="event-text">${eventText}</div>
         ${traitHtml}
-        ${wtHtml}
         ${choiceHtml}
     `;
     container.appendChild(eventDiv);
@@ -1842,106 +1787,9 @@ function scrollToGameBottom(smooth = true) {
     }
 }
 
-// ============================================================
-// 自动推进与倍速系统 (Auto-Play System)
-// ============================================================
-let autoPlayActive = false;
-let playSpeed = parseInt(localStorage.getItem('game_play_speed') || '1', 10);
-let autoPlayTimer = null;
-
-function getAutoPlayDelay() {
-    if (playSpeed === 3) return 300;
-    if (playSpeed === 2) return 650;
-    return 1300;
-}
-
-function renderAutoPlayHTML() {
-    return `
-        <div class="autoplay-strip" id="autoplay-strip">
-            <button type="button" class="autoplay-btn ${autoPlayActive ? 'playing' : ''}" id="autoplay-btn" onclick="toggleAutoPlay()" title="按空格键也可切换自动推进">
-                <span id="autoplay-icon">${autoPlayActive ? '<i class="ri-pause-fill"></i>' : '<i class="ri-play-fill"></i>'}</span>
-                <span id="autoplay-text">${autoPlayActive ? '暂停推进' : '自动推进'}</span>
-            </button>
-            <div class="speed-toggle-group">
-                <button type="button" class="speed-pill ${playSpeed === 1 ? 'active' : ''}" id="speed-pill-1" onclick="setPlaySpeed(1)">1x</button>
-                <button type="button" class="speed-pill ${playSpeed === 2 ? 'active' : ''}" id="speed-pill-2" onclick="setPlaySpeed(2)">2x</button>
-                <button type="button" class="speed-pill ${playSpeed === 3 ? 'active' : ''}" id="speed-pill-3" onclick="setPlaySpeed(3)">3x</button>
-            </div>
-        </div>
-    `;
-}
-
-function updateAutoPlayUI() {
-    const btn = document.getElementById('autoplay-btn');
-    const icon = document.getElementById('autoplay-icon');
-    const text = document.getElementById('autoplay-text');
-    if (btn) {
-        if (autoPlayActive) btn.classList.add('playing');
-        else btn.classList.remove('playing');
-    }
-    if (icon) icon.innerHTML = autoPlayActive ? '<i class="ri-pause-fill"></i>' : '<i class="ri-play-fill"></i>';
-    if (text) text.textContent = autoPlayActive ? '暂停推进' : '自动推进';
-
-    for (let s = 1; s <= 3; s++) {
-        const pill = document.getElementById('speed-pill-' + s);
-        if (pill) {
-            if (s === playSpeed) pill.classList.add('active');
-            else pill.classList.remove('active');
-        }
-    }
-}
-
-function toggleAutoPlay() {
-    if (autoPlayActive) {
-        stopAutoPlay();
-    } else {
-        startAutoPlay();
-    }
-}
-
-function startAutoPlay() {
-    if (hasEnded || waitingForChoice) return;
-    autoPlayActive = true;
-    updateAutoPlayUI();
-    triggerAutoStep();
-}
-
-function stopAutoPlay(hint) {
-    autoPlayActive = false;
-    if (autoPlayTimer) {
-        clearTimeout(autoPlayTimer);
-        autoPlayTimer = null;
-    }
-    updateAutoPlayUI();
-    if (hint && typeof showNotifications === 'function') {
-        showNotifications([{ icon: '<i class="ri-pause-circle-line"></i>', text: hint, type: 'neutral' }]);
-    }
-}
-
-function setPlaySpeed(spd) {
-    playSpeed = spd;
-    localStorage.setItem('game_play_speed', spd);
-    updateAutoPlayUI();
-    if (autoPlayActive && autoPlayTimer) {
-        clearTimeout(autoPlayTimer);
-        autoPlayTimer = setTimeout(triggerAutoStep, getAutoPlayDelay());
-    }
-}
-
-function triggerAutoStep() {
-    if (!autoPlayActive || waitingForChoice || hasEnded) return;
-
-    if (pendingEvents.length > 0) {
-        showNextEvent();
-    } else if (!isLoading) {
-        continueLife();
-    }
-}
-
 function showChoices(choices) {
     currentChoices = choices;
     waitingForChoice = true;
-    stopAutoPlay('命运抉择时刻，已自动暂停');
 
     const evBox = document.getElementById('events-container');
     if (evBox) evBox.classList.add('has-choices');
@@ -1983,14 +1831,11 @@ function showStartButton(text) {
             </button>
             <div class="continue-hint">轻点，让岁月流转</div>
         </div>
-        ${renderAutoPlayHTML()}
     `;
-    updateAutoPlayUI();
     scrollToGameBottom(false);
 }
 
 function showRetryButton(errorMsg) {
-    stopAutoPlay('生成遇到问题，已暂停');
     const evBox = document.getElementById('events-container');
     if (evBox) evBox.classList.remove('has-choices');
 
@@ -2009,7 +1854,6 @@ function showRetryButton(errorMsg) {
 
 function showEnding() {
     hasEnded = true;
-    stopAutoPlay();
     const evBox = document.getElementById('events-container');
     if (evBox) evBox.classList.remove('has-choices');
 
@@ -2116,7 +1960,7 @@ function showNextEvent() {
 
     const evt = pendingEvents.shift();
     const isLast = (pendingEvents.length === 0);
-    addEvent(evt.year, evt.event, evt.age_icon, null, evt.trait_changes || null, evt.world_tag_changes || null);
+    addEvent(evt.year, evt.event, evt.age_icon, null, evt.trait_changes || null);
 
     if (isLast) {
         if (pendingChoices.length > 0) {
@@ -2126,9 +1970,6 @@ function showNextEvent() {
         }
     } else {
         showNextYearButton();
-        if (autoPlayActive && !waitingForChoice && !hasEnded) {
-            autoPlayTimer = setTimeout(triggerAutoStep, getAutoPlayDelay());
-        }
     }
 }
 
@@ -2148,9 +1989,7 @@ function showNextYearButton() {
             </button>
             <div class="continue-hint">${hintText}</div>
         </div>
-        ${renderAutoPlayHTML()}
     `;
-    updateAutoPlayUI();
     scrollToGameBottom(false);
 }
 
@@ -2172,7 +2011,7 @@ async function makeCustomChoice() {
         return;
     }
 
-    await submitChoice(3, '**' + choiceText + '**');
+    await submitChoice(3, choiceText);
 }
 
 async function submitChoice(choiceIndex, choiceText) {
@@ -2229,23 +2068,6 @@ async function submitChoice(choiceIndex, choiceText) {
 let currentWorldTags = {{ world_tags | tojson if world_tags else 'null' }};
 window._lastWorldTags = currentWorldTags;
 
-function applyWorldTagChanges(changes) {
-    if (!changes) return;
-    if (!currentWorldTags) currentWorldTags = {};
-    for (const [key, val] of Object.entries(changes)) {
-        if (typeof val === 'object' && val !== null) {
-            if (!currentWorldTags[key] || typeof currentWorldTags[key] !== 'object') {
-                currentWorldTags[key] = {};
-            }
-            for (const [subKey, subVal] of Object.entries(val)) {
-                currentWorldTags[key][subKey] = (Number(currentWorldTags[key][subKey]) || 0) + (Number(subVal) || 0);
-            }
-        }
-    }
-    window._lastWorldTags = currentWorldTags;
-    updateWorldBookDisplay();
-}
-
 function toggleWorldBook() {
     closeMoreMenu();
     const modal = document.getElementById('worldbook-modal');
@@ -2257,8 +2079,7 @@ function updateWorldBookDisplay() {
     const tags = currentWorldTags || window._lastWorldTags;
     const containers = [
         document.getElementById('desktop-worldbook-content'),
-        document.getElementById('worldbook-content'),
-        document.getElementById('sidebar-worldbook-content')
+        document.getElementById('worldbook-content')
     ].filter(Boolean);
     if (!containers.length) return;
     if (!tags || Object.keys(tags).length === 0) {
@@ -2463,22 +2284,11 @@ function updateAllPanels() {
     updateWorldBookDisplay();
 }
 
-function switchDesktopTab(tabName) {
-    document.querySelectorAll('.desktop-tab-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.tab === tabName);
-    });
-    document.querySelectorAll('.desktop-tab-panel').forEach(panel => {
-        panel.classList.toggle('active', panel.id === 'sidebar-' + tabName + '-content');
-    });
-    updatePanelDisplay(tabName);
-}
-
 // 人物关系渲染（同步桌面右侧栏与弹窗）
 function renderRelationships(relationships) {
     const containers = [
         document.getElementById('desktop-relationships-content'),
-        document.getElementById('relationships-content'),
-        document.getElementById('sidebar-relationships-content')
+        document.getElementById('relationships-content')
     ].filter(Boolean);
 
     const relCountBadge = document.getElementById('rels-count-tag');
@@ -2526,8 +2336,7 @@ function renderRelationships(relationships) {
 function renderInventory(inventory) {
     const containers = [
         document.getElementById('desktop-inventory-content'),
-        document.getElementById('inventory-content'),
-        document.getElementById('sidebar-inventory-content')
+        document.getElementById('inventory-content')
     ].filter(Boolean);
 
     const invCountBadge = document.getElementById('inv-count-tag');
@@ -2574,8 +2383,7 @@ function renderInventory(inventory) {
 function renderConditions(conditions) {
     const containers = [
         document.getElementById('desktop-conditions-content'),
-        document.getElementById('conditions-content'),
-        document.getElementById('sidebar-conditions-content')
+        document.getElementById('conditions-content')
     ].filter(Boolean);
 
     const condsBadge = document.getElementById('conds-count-tag');
@@ -2621,8 +2429,7 @@ function renderConditions(conditions) {
 // 事件日志渲染（同步弹窗与桌面侧栏）
 function renderJournal(journal) {
     const containers = [
-        document.getElementById('journal-content'),
-        document.getElementById('sidebar-journal-content')
+        document.getElementById('journal-content')
     ].filter(Boolean);
     if (!containers.length) return;
 
@@ -2657,23 +2464,42 @@ function renderJournal(journal) {
 // 页面初始化与交互监听
 document.addEventListener('DOMContentLoaded', function() {
     updateAllPanels();
-    updateAutoPlayUI();
 
-    // 空格键快捷控制自动推进
-    document.addEventListener('keydown', function(e) {
-        if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
-            e.preventDefault();
-            if (waitingForChoice || isLoading || hasEnded) return;
-            toggleAutoPlay();
+    // 移动端输入框防键盘遮挡：利用 visualViewport 实时抬高底部固定抽屉
+    function syncChoiceDrawerForKeyboard() {
+        const drawer = document.getElementById('choice-container');
+        if (!drawer) return;
+        if (window.innerWidth > 860 || !window.visualViewport) {
+            drawer.style.removeProperty('bottom');
+            return;
         }
-    });
+        const vv = window.visualViewport;
+        const keyboardOffset = Math.max(0, window.innerHeight - (vv.height + vv.offsetTop));
+        if (keyboardOffset > 40) {
+            drawer.style.setProperty('bottom', keyboardOffset + 'px', 'important');
+        } else {
+            drawer.style.removeProperty('bottom');
+        }
+    }
 
-    // 移动端输入框聚焦自动上滚
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncChoiceDrawerForKeyboard);
+        window.visualViewport.addEventListener('scroll', syncChoiceDrawerForKeyboard);
+    }
+
     document.addEventListener('focusin', function(e) {
         if (e.target && e.target.id === 'custom-input') {
             setTimeout(function() {
-                e.target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }, 300);
+                syncChoiceDrawerForKeyboard();
+                e.target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }, 120);
+            setTimeout(syncChoiceDrawerForKeyboard, 350);
+        }
+    });
+
+    document.addEventListener('focusout', function(e) {
+        if (e.target && e.target.id === 'custom-input') {
+            setTimeout(syncChoiceDrawerForKeyboard, 120);
         }
     });
 });
@@ -2910,22 +2736,6 @@ function openSaveManager() {
 }
 function closeSaveManager() {
     document.getElementById('savemanager-modal').style.display = 'none';
-}
-
-// 保留旧函数名作为兼容（导出文件用）
-async function saveGame() {
-    try {
-        const resp = await fetch('/game/save');
-        const data = await resp.json();
-        if (data.error) { alert(data.error); return; }
-        const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = '人生存档_' + (data.world_name||'未知') + '_' + new Date().toISOString().slice(0,10) + '.json';
-        a.click();
-        URL.revokeObjectURL(url);
-    } catch(e) { console.error(e); }
 }
 
 async function exportText() {

@@ -158,12 +158,13 @@ function buildTimelineHTML(history, timeUnit) {
     if (!history || history.length === 0) {
         return '<div style="text-align:center;color:var(--text-muted);padding:20px;">这一生短暂而平静...</div>';
     }
-    // Group by year
+    // Group by year (merge same-year events only when no choice was made in between)
     var groups = [];
     for (var i = 0; i < history.length; i++) {
         var h = history[i];
         var last = groups[groups.length - 1];
-        if (last && last.year === h.year) {
+        var prevEvt = last && last.events[last.events.length - 1];
+        if (last && last.year === h.year && !(prevEvt && prevEvt.choice)) {
             last.events.push(h);
         } else {
             groups.push({ year: h.year, events: [h] });

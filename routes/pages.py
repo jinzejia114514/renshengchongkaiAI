@@ -25,6 +25,18 @@ def _get_llm_config():
     return current_app.LLM_CONFIG
 
 
+def _parse_start_age(data, world=None):
+    """解析开局年龄（未填写时取世界默认开局年龄，通常为 0，哈利波特为 11）"""
+    default_age = (world or {}).get('default_start_age', 0)
+    raw = (data or {}).get('start_age')
+    if raw is None or raw == '' or isinstance(raw, bool):
+        return default_age
+    try:
+        return max(0, int(raw))
+    except (ValueError, TypeError):
+        return default_age
+
+
 @pages_bp.route('/')
 def index():
     """首页 - 显示世界选择界面"""
@@ -87,7 +99,7 @@ def custom_game_identity():
         }
         session['custom_world'] = world
         session.modified = True
-        return render_template('identity.html', world=world, genders=GENDERS, races=RACES, destinies=[])
+        return render_template('identity.html', world=world, genders=GENDERS, races=RACES)
 
     if request.method == 'POST':
         data = request.json
@@ -106,8 +118,9 @@ def custom_game_identity():
             'custom_race': custom_race if custom_race else None,
             'custom_race_desc': custom_race_desc if custom_race_desc else None,
             'custom_destiny': data.get('custom_destiny', '').strip() or None,
+            'start_age': _parse_start_age(data),
             'talents': None, 'traits': None, 'background': None,
-            'history': [], 'current_year': 0, 'step': 'identity_done',
+            'history': [], 'current_year': _parse_start_age(data), 'step': 'identity_done',
             'player_name': session.get('game', {}).get('player_name', ''),
             'show_record': session.get('game', {}).get('show_record', True),
         }
@@ -213,11 +226,13 @@ def game_identity(world_id):
             'custom_race': custom_race if custom_race else None,
             'custom_race_desc': custom_race_desc if custom_race_desc else None,
             'custom_destiny': data.get('custom_destiny', '').strip() or None,
+            'start_age': _parse_start_age(data, world),
+            'current_year': _parse_start_age(data, world),
             'step': 'identity_done'
         })
         return jsonify({'status': 'ok', 'next_step': '/game/' + world_id + '/talents'})
 
-    return render_template('identity.html', world=world, genders=GENDERS, races=RACES, destinies=[])
+    return render_template('identity.html', world=world, genders=GENDERS, races=RACES)
 
 
 @pages_bp.route('/game/<world_id>/talents', methods=['GET', 'POST'])
@@ -334,7 +349,7 @@ def game_preview(world_id):
             session['game']['current_level'] = init_lvl
             session['game']['current_year'] = init_lvl
         else:
-            session['game']['current_year'] = 0
+            session['game']['current_year'] = session['game'].get('start_age', 0)
         session['game']['history'] = []
         if not game.get('world_tags'):
             wt = dict(get_world_tags(world)) if get_world_tags(world) else {}
