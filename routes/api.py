@@ -434,11 +434,13 @@ def save_game():
     save_data = {
         'version': 1, 'saved_at': datetime.now().isoformat(),
         'world_id': world_id, 'world_name': world.get('name', '未知'),
+        'custom_world': game.get('custom_world') or (world if world_id in ('custom', 'random') else None),
         'player_name': game.get('player_name', ''),
         'gender': game.get('gender', {}), 'race': game.get('race', {}),
         'custom_race': game.get('custom_race', ''),
         'custom_race_desc': game.get('custom_race_desc', ''),
         'custom_destiny': game.get('custom_destiny', ''),
+        'start_age': game.get('start_age', 0),
         'talents': game.get('talents', []), 'traits': game.get('traits', {}),
         'background': game.get('background', ''),
         'current_year': game.get('current_year', 0),
@@ -461,13 +463,33 @@ def save_game():
 
 def _restore_game_session(data):
     """从存档字典恢复 session['game'] 状态"""
+    world_id = data.get('world_id', '')
+    world_name = data.get('world_name', '') or ('随机世界' if world_id == 'random' else '自定义世界')
+    custom_world = data.get('custom_world')
+    if world_id in ('custom', 'random') and not isinstance(custom_world, dict):
+        # 兼容旧版存档：未保存 custom_world 时根据存档字段重建基础世界对象
+        trait_keys = list((data.get('traits') or {}).keys()) or ['体质', '智力', '魅力', '运气']
+        custom_world = {
+            'id': world_id, 'icon': 'ri-global-line', 'name': world_name,
+            'description': data.get('background', '')[:60] or world_name,
+            'color': '#6366f1', 'unlocked': True, 'traits': trait_keys,
+            'trait_max': 10, 'trait_total': 12, 'use_llm': True,
+            'prompt': f'你是一个小说叙事者。玩家在"{world_name}"世界继续人生。请结合已有历史与设定推进剧情。',
+        }
+    if isinstance(custom_world, dict):
+        custom_world['unlocked'] = True
+        session['custom_world'] = custom_world
+
     session['game'] = {
-        'world_id': data.get('world_id', ''),
+        'world_id': world_id,
+        'world_name': world_name,
+        'custom_world': custom_world,
         'player_name': data.get('player_name', ''),
         'gender': data.get('gender', {}), 'race': data.get('race', {}),
         'custom_race': data.get('custom_race', ''),
         'custom_race_desc': data.get('custom_race_desc', ''),
         'custom_destiny': data.get('custom_destiny', ''),
+        'start_age': data.get('start_age', 0),
         'talents': data.get('talents', []), 'traits': data.get('traits', {}),
         'background': data.get('background', ''),
         'current_year': data.get('current_year', 0),
